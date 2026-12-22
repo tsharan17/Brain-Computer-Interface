@@ -1,493 +1,231 @@
 <div align="center">
 
-# 🧠 EEG-Based Brain-Computer Interface
+<img src="docs/images/banner.svg" alt="EEG Brain-Computer Interface" width="100%">
 
-**A low-cost, open-source BCI prototype built on ESP32 + EXG BioAmp Pill + Python**
+# EEG Brain-Computer Interface
 
-Real-time EEG acquisition · Eye-blink detection · Alpha/Beta brain-state classification
+## ***"Blink, focus, relax: read live for under $25"***
 
-![Platform](https://img.shields.io/badge/platform-ESP32-blue?style=flat-square)
-![Language](https://img.shields.io/badge/python-3.9%2B-yellow?style=flat-square)
-![Status](https://img.shields.io/badge/status-alpha%20prototype-orange?style=flat-square)
-![Cost](https://img.shields.io/badge/BOM%20cost-under%20%2425-green?style=flat-square)
+**A low-cost, open-source brain-computer interface built from an ESP32, an EXG BioAmp Pill and Python.**<br>
+Real-time EEG acquisition, eye-blink detection and alpha/beta brain-state classification.
+
+[![license: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+![platform: ESP32](https://img.shields.io/badge/platform-ESP32-e7352c?logo=espressif&logoColor=white)
+![python: 3.9+](https://img.shields.io/badge/python-3.9%2B-3776ab?logo=python&logoColor=white)
+![parts: under $25](https://img.shields.io/badge/parts-under%20$25-2ea44f)
+![sampling: ~200 Hz](https://img.shields.io/badge/sampling-~200%20Hz-1f6feb)
+![status: alpha prototype](https://img.shields.io/badge/status-alpha%20prototype-orange)
+
+**[How it works](#how-it-works)** · **[Wiring](PIN_CONNECTIONS.md)** · **[Run it yourself](#run-it-yourself)**
+
+<table>
+  <tr>
+    <td align="center" width="25%"><h3>🧠 Acquire</h3><sub>One differential EEG channel, FP1 against FP2, about 200 samples a second</sub></td>
+    <td align="center" width="25%"><h3>👁️ Blink</h3><sub>A blink lights the LED on the board itself</sub></td>
+    <td align="center" width="25%"><h3>📊 Classify</h3><sub>Alpha and beta power decide <b>FOCUS</b> or <b>RELAX</b></sub></td>
+    <td align="center" width="25%"><h3>🖥️ See it</h3><sub>A live six-panel Python dashboard</sub></td>
+  </tr>
+</table>
+
+> **Why it matters:** a complete path from skin to screen (electrodes, amplifier, firmware, spectrum, decision) with no EEG
+> dongle and no proprietary software, for under ₹2,000 in parts.
 
 </div>
 
 ---
 
-> ⚠️ **Safety Notice:** This design has no medical-grade electrical isolation. Always power the system from a **USB battery bank** — never a mains-connected USB port — when electrodes are in contact with skin.
+## Contents
 
----
+[Safety first](#safety-first) · [The problem](#the-problem) · [How it works](#how-it-works) · [The dashboard](#the-dashboard) · [Hardware](#hardware) · [Run it yourself](#run-it-yourself) · [Repository map](#repository-map) · [What is and is not verified](#what-is-and-is-not-verified) · [Roadmap](#roadmap) · [Tech stack](#tech-stack) · [Licence](#licence)
 
-## 📋 Table of Contents
+## Safety first
 
-- [Overview](#-overview)
-- [Prototype Status](#-prototype-status)
-- [System Architecture](#️-system-architecture)
-- [Hardware Requirements](#-hardware-requirements)
-- [Software Dependencies](#-software-dependencies)
-- [Circuit Summary](#-circuit-summary)
-- [Quick Start](#-quick-start)
-- [ESP32 Firmware](#-esp32-firmware)
-- [Python Analyzer](#-python-analyzer)
-- [Configuration Reference](#️-configuration-reference)
-- [Signal Processing Pipeline](#-signal-processing-pipeline)
-- [Brain-State Classification](#-brain-state-classification)
-- [Serial Data Format](#-serial-data-format)
-- [Dashboard Overview](#️-dashboard-overview)
-- [Results & Performance](#-results--performance)
-- [Known Limitations](#-known-limitations)
-- [Troubleshooting](#️-troubleshooting)
-- [Roadmap](#️-roadmap)
+> [!CAUTION]
+> This design has **no medical-grade electrical isolation**. When electrodes touch skin, power everything from a
+> **USB battery bank**, never from a mains-connected USB port. That includes a laptop on its charger.
+> It is a lab prototype, not for medical, clinical or consumer use.
 
----
+## The problem
 
-## 🔍 Overview
+EEG hardware is usually expensive and closed. This project shows the whole chain in the open: how a microvolt signal is
+amplified, sampled, cleaned and turned into a decision you can read, tune and replace.
 
-This project implements a complete EEG-BCI stack on accessible, off-the-shelf hardware.
+## How it works
 
-The **ESP32 firmware** samples differential bio-signals from an EXG BioAmp Pill through the onboard 12-bit ADC, performs adaptive EMA baseline tracking, triggers an LED on blink events, and streams three-value packets over UART at 115200 baud.
-
-The **Python analyzer** (`bci_v2.py`) ingests that stream in a background thread, runs Welch PSD analysis, computes relative alpha/beta band powers, and drives a live six-panel Matplotlib dashboard that classifies brain state as **FOCUS** or **RELAX** in real time.
-
-No proprietary software. No dedicated EEG dongle. Total BOM cost well under ₹2,000 / $25 USD.
-
----
-
-## 🟡 Prototype Status
-
-| Dimension            | Status                                                        |
-| :------------------- | :------------------------------------------------------------ |
-| Maturity             | Alpha — lab prototyping only, not for medical use             |
-| Channels             | Single EEG channel (FP1 vs. FP2 differential)                |
-| Blink Detection      | ✅ Threshold + differential method, ~88% accuracy             |
-| Band Classification  | ✅ Alpha / Beta relative power via Welch PSD                  |
-| Artifact Rejection   | ❌ Not yet implemented                                        |
-| Multi-channel        | ❌ Planned                                                    |
-| Electrical Isolation | ❌ Not included — use battery-powered hardware only           |
-
----
-
-## 🏗️ System Architecture
-
-```
-Brain (µV)
-    │
-    ▼
-Ag/AgCl Electrodes  (FP1, FP2, Ear Lobe)
-    │
-    ▼
-EXG BioAmp Pill  ──  Gain ≈ 1000×  │  BW: 0.5–40 Hz  │  3.3 V single-supply
-    │
-    ▼
-LM358 Op-Amp  ──  Unity-gain voltage follower (impedance buffer)
-    │
-    ▼
-RC Low-Pass Filter  ──  10 kΩ + 100 nF  →  f_c ≈ 159 Hz
-    │
-    ▼
-ESP32 GPIO34  ──  12-bit ADC  │  ~200 Hz sampling
-    │
-    ├── Adaptive EMA baseline tracking
-    ├── Blink threshold: diff > 300  →  LED on GPIO2
-    └── UART stream @ 115200 baud:  "eegValue  baseline  diff\n"
-                │
-                ▼
-        Python  bci_v2.py
-            ├── Serial reader thread  (512-sample deque)
-            ├── Welch PSD  (Hann window · nperseg=128 · noverlap=64)
-            ├── Band power  (α: 8–12 Hz · β: 13–30 Hz)
-            ├── β − α state machine  (FOCUS / RELAX)
-            └── Live Matplotlib dashboard  (6-panel · TkAgg · ~10 fps)
+```mermaid
+flowchart LR
+    E([Electrodes<br/>FP1 · FP2 · ear]) --> P[EXG BioAmp Pill<br/>gain ~1000x]
+    P --> L[LM358<br/>unity-gain buffer]
+    L --> F[RC filter<br/>10 kΩ + 100 nF]
+    F --> A[ESP32 GPIO34<br/>12-bit ADC]
+    A -->|diff above 300| LED([LED on GPIO2])
+    A -->|eeg, baseline, diff<br/>115200 baud| PY[Python<br/>bci_v2.py]
+    PY --> W[Welch PSD<br/>alpha and beta power]
+    W --> S([FOCUS or RELAX])
 ```
 
----
+| Stage | What happens |
+|---|---|
+| **Start-up** | 200 readings are averaged to seed the baseline |
+| **Baseline** | Moving average with factor 0.01: `baseline = 0.99 × baseline + 0.01 × eeg` |
+| **Blink** | `abs(eeg − baseline) > 300` turns the LED on |
+| **Stream** | `eegValue baseline diff`, one line per sample |
+| **Spectrum** | Welch PSD over the last 512 samples (Hann window, 128-sample segments, 64 overlap) |
+| **Bands** | Alpha 8 to 12 Hz and beta 13 to 30 Hz, each divided by total power from 1 to 45 Hz |
+| **Decision** | Score = beta − alpha, averaged over 40 updates |
 
-## 🔧 Hardware Requirements
+### The state rule
 
-| Component            | Specification / Notes                                                            |
-| :------------------- | :------------------------------------------------------------------------------- |
-| **ESP32**            | Any dev board with GPIO34 (ADC1_CH6) and GPIO2 · dual-core 240 MHz · 12-bit ADC |
-| **EXG BioAmp Pill**  | Single-supply bio-amplifier · Gain ≈ 1000× · BW: 0.5–40 Hz · 3.3 V operation   |
-| **Electrodes**       | Ag/AgCl disposable gel · FP1 (active) · FP2 (reference) · Ear Lobe (ground)     |
-| **LM358 Op-Amp**     | DIP-8 or SMD · Op-Amp A only (pins 1–3) wired as voltage follower               |
-| **Resistor**         | 10 kΩ — between LM358 output and GPIO34                                         |
-| **Capacitor**        | 100 nF — between GPIO34 and GND (RC anti-aliasing filter)                       |
-| **LED + Resistor**   | Any 3–5 mm LED with 220 Ω series resistor on GPIO2                              |
-| **Power**            | 3.3 V for EXG Pill + LM358 · **battery pack required for skin contact**          |
-| **USB Cable**        | USB to host PC · Windows 10+ tested · Linux/macOS also supported                |
+| Score (β − α) | Result |
+|---|---|
+| Above **0.030** | **FOCUS** |
+| Below **0.008** for 15 updates in a row | **RELAX** |
+| In between | No change |
 
----
+A state is held for at least 30 updates to stop flicker. The rule lives in `update_state()`, so an SVM, LDA or small neural
+network can replace it without touching the rest.
 
-## 💻 Software Dependencies
+## The dashboard
 
-**Python 3.9 or newer** is required.
+| Panel | What it shows |
+|---|---|
+| **Raw EEG + baseline** | ADC samples and the ESP32's adaptive baseline |
+| **Diff signal** | Distance from the baseline, with the LED trigger zone above 300 shaded |
+| **Welch PSD** | Log-scale spectrum, alpha and beta bands highlighted |
+| **Band power bars** | Relative alpha and beta power |
+| **Score history** | β − α over time: green leans to focus, orange to relax |
+| **State indicator** | FOCUS or RELAX, with the live score |
 
-```bash
-pip install numpy matplotlib scipy pyserial
+## Hardware
+
+| Part | Notes |
+|---|---|
+| **ESP32** | Any dev board with GPIO34 (ADC1_CH6) and GPIO2 |
+| **EXG BioAmp Pill** | Gain ≈ 1000×, 0.5 to 40 Hz, run at 3.3 V |
+| **Electrodes** | Ag/AgCl gel: FP1 (active), FP2 (reference), ear lobe (ground) |
+| **LM358** | Op-amp A only (pins 1 to 3), as a voltage follower |
+| **10 kΩ + 100 nF** | Low-pass filter at GPIO34 |
+| **LED + 220 Ω** | On GPIO2 |
+| **USB battery bank** | Required for skin contact |
+
+<details open>
+<summary><b>Wiring in brief</b></summary>
+
+```
+FP1 ──► EXG IN+          FP2 ──► EXG IN−          Ear lobe ──► EXG GND_E
+EXG OUT ──► LM358 pin 3 (+)
+LM358 pin 1 (OUT) ──► pin 2 (−)          unity-gain feedback
+LM358 pin 1 ── 10 kΩ ── GPIO34 ── 100 nF ── GND
+GPIO2 ── 220 Ω ── LED (+) ── LED (−) ── GND
+EXG VCC / LM358 pin 8 ──► 3.3 V          EXG GND / LM358 pin 4 ──► GND
 ```
 
-**Recommended — virtual environment setup:**
+The full pin tables, schematic and LM358 pinout are in **[PIN_CONNECTIONS.md](PIN_CONNECTIONS.md)**.
+
+</details>
+
+## Run it yourself
+
+**1. Flash the firmware.** Open `bci_esp_firmware/bci26esp.ino` in the Arduino IDE, choose **ESP32 Dev Module** and upload.
+No extra libraries are needed. The Serial Monitor at 115200 should show lines like `2051 2048.34 2`. **Close it** before the next step.
+
+**2. Attach the electrodes.** Wipe the skin with alcohol, then place FP1 (left forehead), FP2 (right forehead) and the ear-lobe
+ground. Keep the leads short.
+
+**3. Start the analyser.**
 
 ```bash
 python -m venv .venv
-
-# Windows
-.venv\Scripts\activate
-
-# Linux / macOS
-source .venv/bin/activate
-
+source .venv/bin/activate            # Windows: .venv\Scripts\activate
 pip install numpy matplotlib scipy pyserial
-```
-
-> **TkAgg not available?** Install `PyQt5` and swap the backend in `bci_v2.py`:
-> ```bash
-> pip install pyqt5
-> # Change:  matplotlib.use("TkAgg")  →  matplotlib.use("Qt5Agg")
-> ```
-
-**Firmware (Arduino IDE or PlatformIO):**
-- Board package: `esp32` by Espressif — install via Arduino Board Manager
-- No external libraries needed — uses only built-in `analogRead`, `digitalWrite`, `Serial`
-
----
-
-## ⚡ Circuit Summary
-
-See **[`PIN_CONNECTIONS.md`](PIN_CONNECTIONS.md)** for the complete pin-by-pin wiring table, full ASCII schematic, and LM358 pinout diagram.
-
-**Signal path in brief:**
-
-```
-FP1 ──► EXG IN+          FP2 ──► EXG IN−          Ear Lobe ──► EXG GND_E
-EXG OUT ──► LM358 Pin 3 (+)
-LM358 Pin 1 (OUT) ──► Pin 2 (−)    ← unity-gain feedback
-LM358 Pin 1 ──── 10 kΩ ──── GPIO34 ──── 100 nF ──── GND
-GPIO2  ──── 220 Ω ──── LED (+) ──── LED (−) ──── GND
-EXG VCC / LM358 Pin 8 ──► 3.3 V       EXG GND / LM358 Pin 4 ──► GND
-```
-
-The RC filter at GPIO34 gives a hardware anti-aliasing cutoff of ≈ 159 Hz — above the 40 Hz EEG upper bound and below the ~200 Hz ADC sampling rate.
-
----
-
-## 🚀 Quick Start
-
-### Step 1 — Flash the Firmware
-
-1. Open `bci26esp.ino` in Arduino IDE.
-2. Go to **Tools → Board → ESP32 Dev Module** and select your COM port.
-3. Click **Upload**. Open Serial Monitor at **115200 baud** and confirm output like:
-
-   ```
-   2051 2048.34 2
-   2310 2052.11 257
-   ```
-
-4. **Close Serial Monitor** before running the Python script.
-
-### Step 2 — Attach Electrodes
-
-- Apply gel electrodes: **FP1** (left forehead) · **FP2** (right forehead) · **Ear Lobe** (ground).
-- Wipe skin with an alcohol swab first to lower contact impedance.
-- Keep electrode leads short and shielded where possible.
-
-### Step 3 — Configure & Launch Python
-
-Edit the `Config` class at the top of `bci_v2.py`:
-
-```python
-port        = "COM3"   # ← change to your port e.g. "COM5" or "/dev/ttyUSB0"
-sample_rate = 200      # must match firmware delay(5) cadence
-```
-
-Then run:
-
-```bash
 python bci_v2.py
 ```
 
-### Step 4 — Read the Dashboard
-
-| Panel                  | What it shows                                                            |
-| :--------------------- | :----------------------------------------------------------------------- |
-| **Raw EEG + Baseline** | Blue = ADC samples · Orange dashed = ESP32 EMA adaptive baseline         |
-| **Diff Signal**        | Red = `│eeg − baseline│` · shaded fill = LED trigger zone (diff > 300)  |
-| **Welch PSD**          | Log-scale power spectrum · α and β frequency bands highlighted           |
-| **Band Power Bars**    | Relative alpha and beta power normalized to broadband total (1–45 Hz)   |
-| **Score History**      | β − α ratio over time · green = focus tendency · orange = relax          |
-| **State Indicator**    | ◉ FOCUS / ○ RELAX with live score and ESP32 LED status note             |
-
-### Step 5 — Stop
-
-Close the Matplotlib window or press **Ctrl-C**. The serial port and threads shut down cleanly.
-
----
-
-## 🔌 ESP32 Firmware
-
-**File:** `bci26esp.ino`
-
-```cpp
-int eegPin = 34;        // ADC1_CH6 — EEG signal input
-int ledPin = 2;         // Onboard LED — blink event output
-
-float baseline = 0;
-float alpha    = 0.01;  // EMA smoothing factor
-```
-
-#### Startup Calibration
-
-200 ADC readings are averaged at boot to seed the baseline, preventing a cold-start spike:
-
-```cpp
-for (int i = 0; i < 200; i++) {
-    baseline += analogRead(eegPin);
-    delay(5);
-}
-baseline /= 200;
-```
-
-#### Main Loop (~200 Hz)
-
-```
-1. Read ADC  →  eegValue
-2. Update EMA:  baseline = 0.99 × baseline + 0.01 × eegValue
-3. diff = abs(eegValue − baseline)
-4. diff > 300  →  LED HIGH  (blink / spike detected)
-5. Serial.println:  "eegValue  baseline  diff"
-```
-
-Compatible with the Arduino **Serial Plotter** for quick visual debugging.
-
----
-
-## 🐍 Python Analyzer
-
-**File:** `bci_v2.py`
-
-#### Architecture
-
-```
-main()
- ├── Opens serial port
- ├── Spawns serial_reader()  ← daemon thread
- │         └── parse_line() → fills SharedState deques (eeg, baseline, diff)
- ├── Builds 6-panel Matplotlib figure
- └── FuncAnimation (interval = 100 ms)
-           └── update() → SharedState.snapshot() → redraws all panels
-```
-
-#### Thread Safety
-
-All buffers and derived values live in `SharedState`, guarded by a `threading.Lock`. The serial thread writes; the animation callback reads through `snapshot()`. No mutable state is shared outside the lock.
-
-#### Signal Analysis
-
-```python
-def analyse(samples):
-    samples -= np.mean(samples)              # remove DC offset
-    freqs, psd = welch(samples, fs=200,
-                       window="hann",
-                       nperseg=128,
-                       noverlap=64)
-    alpha_power = band_power(freqs, psd,  8.0, 12.0)
-    beta_power  = band_power(freqs, psd, 13.0, 30.0)
-    total_power = band_power(freqs, psd,  1.0, 45.0)
-    return alpha_power / total_power, beta_power / total_power, freqs, psd
-```
-
-#### State Machine
-
-| Score (β − α) | Condition                          | Resulting State |
-| :------------ | :--------------------------------- | :-------------- |
-| `> 0.030`     | Sustained over rolling history     | **FOCUS**       |
-| `< 0.008`     | 15 consecutive low-score ticks     | **RELAX**       |
-| Between       | Minimum 30-tick hold in effect     | No change       |
-
----
-
-## ⚙️ Configuration Reference
-
-All tunable parameters are in the `Config` dataclass at the top of `bci_v2.py`:
-
-```python
-@dataclass
-class Config:
-    # ── Serial ──────────────────────────────────────────────
-    port:      str = "COM3"       # ← Your COM port
-    baud_rate: int = 115_200
-
-    # ── Signal ──────────────────────────────────────────────
-    sample_rate:    int = 200     # Must match firmware delay(5)
-    buffer_size:    int = 512     # Rolling deque depth (samples)
-    welch_nperseg:  int = 128     # Welch PSD segment length
-    welch_noverlap: int = 64      # Welch PSD overlap
-
-    # ── EEG bands (Hz) ──────────────────────────────────────
-    alpha_low:  float = 8.0
-    alpha_high: float = 12.0
-    beta_low:   float = 13.0
-    beta_high:  float = 30.0
-
-    # ── State machine ────────────────────────────────────────
-    history_len:         int   = 40     # Rolling average window (ticks)
-    focus_threshold:     float = 0.030  # β−α threshold → FOCUS
-    relax_threshold:     float = 0.008  # β−α threshold → RELAX
-    min_state_hold:      int   = 30     # Min ticks before state can change
-    relax_streak_needed: int   = 15     # Consecutive low ticks → FOCUS→RELAX
-
-    # ── LED mirror ───────────────────────────────────────────
-    diff_spike_threshold: int = 300     # Mirrors ESP32 firmware constant
-```
-
-**Key tips:**
-- Keep `sample_rate = 200` in sync with firmware `delay(5)`.
-- Increase `buffer_size` to improve PSD frequency resolution (at cost of latency).
-- Lower `focus_threshold` if alpha dominance is unusually strong on your hardware.
-- The EXG Pill's 40 Hz upper bandwidth sufficiently attenuates 50/60 Hz mains — no software notch filter is needed for this prototype.
-
----
-
-## 📡 Signal Processing Pipeline
-
-```
-ADC integer (0–4095)
-        │
-        ▼
-ESP32: EMA baseline subtraction  (α = 0.01)
-        │
-        ▼  UART @ 115200 baud
-Python: 512-sample rolling deque
-        │
-        ▼
-DC removal  (subtract numpy mean)
-        │
-        ▼
-Welch PSD  (Hann window · nperseg=128 · noverlap=64 · density scaling)
-        │
-        ▼
-Trapezoidal band-power integration
-        ├── Alpha   8–12 Hz
-        ├── Beta   13–30 Hz
-        └── Total   1–45 Hz  →  normalize  →  relative powers
-        │
-        ▼
-Score = β_ratio − α_ratio  →  rolling average  →  state machine
-```
-
----
-
-## 🧠 Brain-State Classification
-
-The classifier uses a transparent, single-variable rule:
-
-- **β − α > 0.030** → sustained cognitive engagement → classified as **FOCUS**
-- **β − α < 0.008** for 15 consecutive ticks → classified as **RELAX**
-- A minimum 30-tick hold prevents rapid flickering between states.
-
-The logic lives entirely in `update_state()`. It can be replaced with an SVM, LDA, or small MLP without changing any other part of the pipeline.
-
----
-
-## 📤 Serial Data Format
-
-One line is emitted per sample at ~200 Hz:
-
-```
-<eegValue>  <baseline>  <diff>
-```
-
-| Field      | Type    | Description                                             |
-| :--------- | :------ | :------------------------------------------------------ |
-| `eegValue` | integer | Raw 12-bit ADC reading (0–4095)                         |
-| `baseline` | float   | Current EMA baseline value                              |
-| `diff`     | integer | `abs(eegValue − baseline)` — drives the LED blink logic |
-
-Lines with a token count other than 3 are silently discarded by the Python parser.
-
----
-
-## 🖥️ Dashboard Overview
-
-```
-┌──────────────────────────────────────────────────────────────────────┐
-│             EEG Brain-Computer Interface — Real-Time Analysis        │
-├────────────────────────────────────────────────────────┬─────────────┤
-│                                                        │             │
-│   Raw EEG Signal + ESP32 Adaptive Baseline             │  Relative   │
-│                         [full width]                   │  Band Power │
-├────────────────────────────────────────────────────────┤  Alpha|Beta │
-│  Diff  │eeg − baseline│                                │             │
-│  (shaded region above LED threshold of 300)            │             │
-├────────────────────────────────────────────────────────┤─────────────┤
-│  Welch Power Spectral Density                          │    ◉        │
-│  (log scale · α and β bands highlighted)               │   FOCUS     │
-│                                                        │  +0.0412    │
-├────────────────────────────────────────────────────────┼─────────────┤
-│  β − α Score History                                   │  LED: ESP32 │
-│  (green fill = focus tendency · orange = relax)        │  controlled │
-└────────────────────────────────────────────────────────┴─────────────┘
-```
-
----
-
-## 📊 Results & Performance
-
-| Metric                   | Value      | Notes                                        |
-| :----------------------- | :--------- | :------------------------------------------- |
-| Blink detection accuracy | ~88%       | Controlled trials, stable electrode contact  |
-| Response latency         | < 50 ms    | Blink peak to LED output trigger             |
-| Effective sample rate    | ~200 Hz    | Firmware `delay(5)` loop cadence             |
-| ADC resolution           | 12-bit     | Range 0–4095, ESP32 ADC1 channel 6           |
-| Supply voltage           | 3.3 V      | Single-rail for EXG Pill and LM358           |
-| Anti-aliasing cutoff     | ≈ 159 Hz   | 10 kΩ + 100 nF RC filter at GPIO34           |
-| PSD update rate          | ~10 Hz     | FuncAnimation at 100 ms interval             |
-
----
-
-## ⚠️ Known Limitations
-
-- **Single channel only** — no multi-channel synchronization.
-- **No electrical isolation** — hardware must be battery-powered during any skin contact.
-- **No artifact rejection** — eye movements, jaw clenches, and body motion appear in raw data.
-- **ESP32 ADC non-linearity** — ADC is non-linear below ~100 mV; per-unit variation may require threshold tuning.
-- **Windows-focused testing** — Linux/macOS users should set `port = "/dev/ttyUSB0"` and may need udev rules for the CH340/CP210x USB-serial driver.
-- **UI stutter** — FuncAnimation can lag on low-end machines; try reducing `buffer_size` or increasing the `interval` argument.
-
----
-
-## 🛠️ Troubleshooting
-
-| Symptom                        | Likely Cause                               | Fix                                                                     |
-| :----------------------------- | :----------------------------------------- | :---------------------------------------------------------------------- |
-| `Cannot open COMx`             | Wrong port or port in use                  | Close Serial Monitor; check Device Manager or `ls /dev/tty*`           |
-| Dashboard opens, no signal     | Firmware not flashed or baud mismatch      | Re-flash; confirm `Serial.begin(115200)` matches `baud_rate = 115_200` |
-| All values read `0 0 0`        | No electrode contact or EXG Pill unpowered | Verify 3.3 V at EXG VCC; check electrode placement                     |
-| LED permanently ON             | Threshold too low or motion artifact       | Sit still; raise diff threshold in firmware (`300` → `400`)            |
-| Very noisy PSD                 | Poor ground or missing RC capacitor        | Re-seat ear-lobe electrode; confirm 100 nF cap on GPIO34               |
-| Blank Matplotlib window        | TkAgg backend missing                      | `pip install tk` or switch to `Qt5Agg` + `pip install pyqt5`           |
-| Score stuck at `0.000`         | 512-sample buffer not filled yet           | Wait ~3 seconds after launch for the buffer to fill                    |
-
----
-
-## 🗺️ Roadmap
-
-- [ ] Multi-channel EEG with per-channel independent PSDs
-- [ ] Software IIR notch filter (50/60 Hz) in the Python pipeline
-- [ ] Firmware impedance self-check on startup
-- [ ] BLE wireless streaming to a mobile dashboard
-- [ ] ML-based multi-class brain-state classification (SVM / LDA / MLP)
-- [ ] EDF/BDF export for MNE-Python and EEGLAB compatibility
-- [ ] OTA firmware updates over Wi-Fi
-- [ ] Adaptive per-session threshold calibration
-
----
-
-<div align="center">
-
-*Alpha-quality prototype — not for medical, clinical, or consumer use.*
-*Always use battery-powered hardware when electrodes are in contact with skin.*
-
-</div>
+Set `port` in the `Config` class first (`COM3` by default, `/dev/ttyUSB0` on Linux). Allow about 3 seconds for the buffer to fill.
+
+**4. Stop** by closing the window or pressing Ctrl+C.
+
+<details>
+<summary><b>Configuration reference</b></summary>
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `port`, `baud_rate` | `COM3`, `115200` | Serial connection |
+| `sample_rate` | `200` | Must match `delay(5)` in the firmware |
+| `buffer_size` | `512` | Samples kept; more gives finer frequency detail and more delay |
+| `welch_nperseg`, `welch_noverlap` | `128`, `64` | Welch segments |
+| `alpha_low` to `alpha_high` | `8` to `12` Hz | Alpha band |
+| `beta_low` to `beta_high` | `13` to `30` Hz | Beta band |
+| `history_len` | `40` | Updates averaged for the score |
+| `focus_threshold`, `relax_threshold` | `0.030`, `0.008` | State thresholds |
+| `min_state_hold` | `30` | Shortest time in a state, in updates |
+| `relax_streak_needed` | `15` | Low scores in a row before RELAX |
+| `diff_spike_threshold` | `300` | Display only; mirrors the firmware |
+
+</details>
+
+<details>
+<summary><b>Inside the Python program</b></summary>
+
+`main()` opens the serial port, starts a background `serial_reader()` thread and builds the figure. The reader fills
+fixed-length buffers in `SharedState`, guarded by a lock. The animation runs every 100 ms, takes a `snapshot()` and redraws.
+Lines that do not have exactly three values are ignored.
+
+</details>
+
+<details>
+<summary><b>Troubleshooting</b></summary>
+
+| Symptom | Likely cause | Fix |
+|---|---|---|
+| `Cannot open COMx` | Wrong port, or in use | Close the Serial Monitor; check Device Manager or `ls /dev/tty*` |
+| Window opens, no signal | Not flashed, or wrong baud rate | Flash again; both sides use 115200 |
+| All values are zero | No contact, or the Pill has no power | Check 3.3 V at the Pill and the electrodes |
+| LED always on | Movement, or threshold too low | Sit still; raise `300` to `400` in the firmware |
+| Very noisy spectrum | Poor ground, or missing capacitor | Re-seat the ear electrode; check the 100 nF capacitor |
+| Blank window | TkAgg missing | `pip install pyqt5` and use `matplotlib.use("Qt5Agg")` |
+| Score stays at 0.000 | Buffer still filling | Wait about 3 seconds |
+| Window lags | Slow computer | Reduce `buffer_size` or raise the animation `interval` |
+
+</details>
+
+## Repository map
+
+| Path | What is in it |
+|---|---|
+| `bci_esp_firmware/bci26esp.ino` | ESP32 firmware: sampling, baseline, blink LED, serial stream |
+| `bci_v2.py` | Analyser and live dashboard |
+| `PIN_CONNECTIONS.md` | Complete wiring reference |
+
+## What is and is not verified
+
+| Piece | Status |
+|---|---|
+| Blink detection | About **88%** in the author's controlled trials with steady contact; the trial data is not in this repository |
+| Blink to LED | Under **50 ms**, reported by the author |
+| Sampling rate | Nominally ~200 Hz from `delay(5)`; the ADC and serial time make it slightly lower |
+| Input filter | The RC cutoff is ≈ 159 Hz, but 200 Hz sampling can only represent up to 100 Hz. The Pill's 40 Hz limit does most of the anti-aliasing |
+| FOCUS and RELAX labels | A simple rule, not validated against a reference |
+| Artefact rejection | Not implemented: eye movement, jaw clenching and motion appear in the data |
+| Channels | One. Multi-channel is planned |
+| Platforms | Tested on Windows; Linux and macOS should work with the right port |
+| ESP32 ADC | Non-linear at the low end, and varies between boards |
+
+## Roadmap
+
+- [ ] Multi-channel EEG with a spectrum per channel
+- [ ] 50/60 Hz notch filter in Python
+- [ ] Electrode contact check at start-up
+- [ ] Bluetooth streaming to a phone
+- [ ] Trained classifier (SVM, LDA or MLP)
+- [ ] EDF/BDF export for MNE-Python and EEGLAB
+- [ ] Over-the-air firmware updates
+- [ ] Per-session threshold calibration
+
+## Tech stack
+
+ESP32 · Arduino C++ · EXG BioAmp Pill · LM358 · Python · NumPy · SciPy · Matplotlib · PySerial
+
+## Licence
+
+[MIT](LICENSE).
